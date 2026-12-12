@@ -93,6 +93,25 @@ export async function fetchTwitchProfile(accessToken) {
   return { id: user.id, login: user.login, name: user.display_name || user.login, image: user.profile_image_url || '' }
 }
 
+// Cache only public avatars. Every refresh still fetches live status and viewer counts.
+const avatars = new Map()
+const avatarLifetime = 15 * 60 * 1000
+
+async function loadAvatars(channels, accessToken) {
+  const now = Date.now()
+  for (const [id, avatar] of avatars) {
+    if (avatar.expiresAt <= now) avatars.delete(id)
+  }
+  const missing = [...channels.keys()].filter((id) => !avatars.has(id))
+  for (let i = 0; i < missing.length; i += 100) {
+    const params = new URLSearchParams(missing.slice(i, i + 100).map((id) => ['id', id]))
+    const { data } = await helix(`/users?${params}`, accessToken)
+    for (const user of data) {
+      avatars.set(user.id, { url: user.profile_image_url, expiresAt: now + avatarLifetime })
+    }
+  }
+}
+
 export async function fetchTwitchFollowedLive({ accessToken, profile }) {
   const params = new URLSearchParams({ user_id: profile.id, first: '100' })
   const channels = new Map()
@@ -100,26 +119,28 @@ export async function fetchTwitchFollowedLive({ accessToken, profile }) {
 
   do {
     const { data, pagination } = await helix(`/streams/followed?${params}`, accessToken)
-    if (data.length) {
-      const userParams = new URLSearchParams(data.map((stream) => ['id', stream.user_id]))
-      const { data: users } = await helix(`/users?${userParams}`, accessToken)
-      const images = new Map(users.map((user) => [user.id, user.profile_image_url]))
-
-      for (const stream of data) {
-        channels.set(stream.user_id, {
-          id: stream.user_id,
-          login: stream.user_login,
-          name: stream.user_name,
-          game: stream.game_name,
-          title: stream.title,
-          viewers: stream.viewer_count,
-          thumbnail: images.get(stream.user_id) || '',
-        })
-      }
+    for (const stream of data) {
+      if (stream.type !== 'live') continue
+      channels.set(stream.user_id, {
+        id: stream.user_id,
+        streamId: stream.id,
+        login: stream.user_login,
+        name: stream.user_name,
+        game: stream.game_name,
+        title: stream.title,
+        viewers: stream.viewer_count,
+      })
     }
     cursor = pagination?.cursor
     if (cursor) params.set('after', cursor)
   } while (cursor)
 
-  return [...channels.values()]
+  try {
+    await loadAvatars(channels, accessToken)
+  } catch (error) {
+    console.warn('Failed to load Twitch avatars:', error.message)
+  }
+  return [...channels.values()].map((channel) => ({
+    ...channel, thumbnail: avatars.get(channel.id)?.url || '',
+  }))
 }

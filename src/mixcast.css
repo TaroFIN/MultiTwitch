@@ -307,7 +307,6 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .stream-channel strong { font-size: 11px; font-weight: 600; }
 .stream-game { color: var(--muted); font-size: 10px; }
 .stream-live { display: inline-flex; align-items: center; gap: 4px; color: var(--live); font-size: 9px; white-space: nowrap; }
-.stream-live.is-offline { color: var(--muted); }
 .stream-live i { display: inline-block; width: 5px; height: 5px; }
 .stream-viewers { align-self: center; }
 .remove-stream { flex: 0 0 20px; justify-content: center; color: var(--muted); border-radius: 4px; }

@@ -70,7 +70,7 @@ function loadPlayerSdk() {
 import { computed, onBeforeUnmount, onMounted, ref, useId, useTemplateRef, watch } from 'vue'
 
 const props = defineProps<{ channel: string; title: string; backgroundPlayback: boolean }>()
-const emit = defineEmits<{ controlsUnavailable: [] }>()
+const emit = defineEmits<{ controlsUnavailable: []; offline: [] }>()
 const playerId = useId()
 const container = useTemplateRef<HTMLDivElement>('container')
 const useFallback = ref(false)
@@ -140,6 +140,7 @@ function onPlaybackBlocked() {
 function onStreamEnd() {
   playing = false
   resumeAfterTabSwitch = false
+  emit('offline')
 }
 
 onMounted(async () => {

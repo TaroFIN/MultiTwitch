@@ -3,6 +3,7 @@ import express from 'express'
 import session from 'express-session'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
+import { serveLocal } from './local.js'
 import {
   TwitchConnectionError,
   exchangeTwitchCode,
@@ -17,11 +18,13 @@ import {
 
 const app = express()
 const port = Number(process.env.API_PORT || 3001)
-const apiBaseUrl = (process.env.API_BASE_URL || `http://localhost:${port}`).replace(/\/+$/, '')
+const localMode = process.argv.includes('--local')
+const localUrl = `http://localhost:${port}`
+const apiBaseUrl = localMode ? localUrl : (process.env.API_BASE_URL || localUrl).replace(/\/+$/, '')
 const callbackUrl = `${apiBaseUrl}/api/auth/twitch/callback`
-const appUrl = new URL(process.env.APP_BASE_URL || 'http://localhost:5173')
+const appUrl = new URL(localMode ? localUrl : process.env.APP_BASE_URL || 'http://localhost:5173')
 const cookieName = 'mixcast.sid'
-const cookieOptions = { httpOnly: true, sameSite: 'lax', secure: process.env.NODE_ENV === 'production' }
+const cookieOptions = { httpOnly: true, sameSite: 'lax', secure: !localMode && process.env.NODE_ENV === 'production' }
 const oauthStateLifetime = 10 * 60 * 1000
 const validationSweepInterval = 60 * 1000
 const sessionStore = new session.MemoryStore()
@@ -220,11 +223,15 @@ if (twitchConfigured) {
   }, validationSweepInterval).unref()
 }
 
-app.listen(port, (error) => {
-  if (error) {
-    console.error('Mixcast API could not start:', error.message)
-    process.exitCode = 1
-    return
-  }
-  console.log(`Mixcast API listening on http://localhost:${port}${twitchConfigured ? '' : ' (Twitch OAuth credentials not set)'}`)
-})
+if (localMode) {
+  await serveLocal(app, port, process.argv.includes('--open'))
+} else {
+  app.listen(port, (error) => {
+    if (error) {
+      console.error('Mixcast API could not start:', error.message)
+      process.exitCode = 1
+      return
+    }
+    console.log(`Mixcast API listening on ${localUrl}${twitchConfigured ? '' : ' (Twitch OAuth credentials not set)'}`)
+  })
+}

@@ -24,7 +24,7 @@ type Channel = {
   title: string
   viewers: number
   thumbnail: string
-  live?: boolean
+  streamId?: string
 }
 
 type Profile = {
@@ -40,11 +40,11 @@ const captionHeight = 24
 const tileBorder = 2
 const minTileWidth = 400 + tileBorder
 const minTileHeight = 300 + captionHeight + tileBorder
-const followedRefreshInterval = 10_000
+const followedRefreshInterval = 5_000
 const profile = ref<Profile | null>(null)
 const configured = ref<boolean | null>(null)
 const followed = ref<Channel[]>([])
-const streams = ref<Channel[]>([])
+const streams = ref<(Channel & { fromFollowed: boolean })[]>([])
 const activeId = ref<string | null>(null)
 const backgroundPlayback = ref(false)
 const openPanel = ref<Panel | null>(null)
@@ -89,6 +89,8 @@ const authErrors = new Map([
 ])
 let streamAreaObserver: ResizeObserver | undefined
 let followedRequest: AbortController | undefined
+// The player can report an ended broadcast before the followed streams API catches up.
+const endedBroadcasts = new Map<string, string | undefined>()
 
 watch(activeId, () => {
   streamArea.value?.querySelector('.stream-tile.is-active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
@@ -102,13 +104,16 @@ watch(profile, (account, _previous, onCleanup) => {
     if (!document.hidden) void loadFollowed()
   }
 
-  const timer = window.setInterval(refreshFollowed, followedRefreshInterval)
+  const timer = window.setInterval(() => void loadFollowed(), followedRefreshInterval)
   document.addEventListener('visibilitychange', refreshFollowed)
+  window.addEventListener('online', refreshFollowed)
   onCleanup(() => {
     window.clearInterval(timer)
     document.removeEventListener('visibilitychange', refreshFollowed)
+    window.removeEventListener('online', refreshFollowed)
     followedRequest?.abort()
     followedRequest = undefined
+    endedBroadcasts.clear()
   })
 })
 
@@ -149,20 +154,20 @@ async function loadFollowed(showLoading = false) {
     const channels = await response.json() as Channel[]
     if (!isCurrent()) return
 
-    followed.value = channels
+    const liveById = new Map(channels.map((channel) => [channel.id, channel]))
+    for (const [id, streamId] of endedBroadcasts) {
+      const current = liveById.get(id)
+      if (current && current.streamId === streamId) liveById.delete(id)
+      else endedBroadcasts.delete(id)
+    }
+    followed.value = [...liveById.values()]
     followedStatus.value = 'ready'
 
-    const liveById = new Map(channels.map((channel) => [channel.id, channel]))
     for (const stream of streams.value) {
+      if (!stream.fromFollowed) continue
       const current = liveById.get(stream.id)
-      if (current) {
-        stream.live = true
-        stream.name = current.name
-        stream.game = current.game
-        stream.viewers = current.viewers
-      } else if (stream.live) {
-        stream.live = false
-      }
+      if (current) Object.assign(stream, current)
+      else removeChannel(stream.id)
     }
   } catch {
     if (isCurrent() && showLoading) followedStatus.value = 'error'
@@ -174,13 +179,22 @@ async function loadFollowed(showLoading = false) {
   }
 }
 
-function addChannel(channel: Channel) {
+function onStreamOffline(channel: Channel) {
+  const listed = followed.value.find((item) => item.login === channel.login)
+  if (listed) {
+    endedBroadcasts.set(listed.id, listed.streamId)
+    followed.value = followed.value.filter((item) => item.id !== listed.id)
+  }
+  removeChannel(channel.id)
+}
+
+function addChannel(channel: Channel, fromFollowed = true) {
   const existing = streams.value.find((stream) => stream.login === channel.login)
   if (existing) {
     activeId.value = existing.id
     return
   }
-  streams.value.push(channel)
+  streams.value.push({ ...channel, fromFollowed })
   activeId.value = channel.id
 }
 
@@ -191,7 +205,8 @@ function addManualChannel() {
     return
   }
   message.value = ''
-  addChannel({
+  const listed = followed.value.find((channel) => channel.login === login)
+  addChannel(listed ?? {
     id: `manual-${login}`,
     login,
     name: login,
@@ -199,7 +214,7 @@ function addManualChannel() {
     title: '手動加入的頻道',
     viewers: 0,
     thumbnail: '',
-  })
+  }, Boolean(listed))
   channelInput.value = ''
 }
 
@@ -331,7 +346,7 @@ onBeforeUnmount(() => streamAreaObserver?.disconnect())
             <button class="text-action" type="button" @click="loadFollowed(true)">重試</button>
           </div>
           <div v-else-if="visibleFollowed.length" class="channel-list">
-            <button v-for="channel in visibleFollowed" :key="channel.id" class="channel-row" :class="{ 'is-added': streams.some((stream) => stream.login === channel.login) }" type="button" @click="addChannel({ ...channel, live: true })">
+            <button v-for="channel in visibleFollowed" :key="channel.id" class="channel-row" :class="{ 'is-added': streams.some((stream) => stream.login === channel.login) }" type="button" @click="addChannel(channel)">
               <span class="avatar-wrap"><img v-if="channel.thumbnail" :src="channel.thumbnail" alt="" /><span v-else class="avatar-fallback">{{ channel.name.slice(0, 1).toUpperCase() }}</span><i class="avatar-live"></i></span>
               <span class="channel-copy"><strong>{{ channel.name }}</strong><small>{{ channel.game || '正在直播' }}</small></span>
               <span class="viewer-count">{{ formatViewers(channel.viewers) }}</span>
@@ -364,15 +379,16 @@ onBeforeUnmount(() => streamAreaObserver?.disconnect())
               :channel="channel.login"
               :title="`${channel.name} 的 Twitch 直播`"
               :background-playback="backgroundPlayback"
+              @offline="onStreamOffline(channel)"
               @controls-unavailable="message = '無法載入背景播放控制，可使用 Twitch 播放器的音量按鈕。'"
             />
             <div class="stream-caption">
               <button class="stream-channel" type="button" :aria-label="`顯示 ${channel.name} 的聊天室`" :aria-pressed="activeId === channel.id" @click="selectChat(channel.id)">
-                <span v-if="channel.live !== undefined" class="stream-live" :class="{ 'is-offline': !channel.live }"><i v-if="channel.live"></i>{{ channel.live ? '直播' : '離線' }}</span>
+                <span v-if="channel.fromFollowed" class="stream-live"><i></i>直播</span>
                 <strong>{{ channel.name }}</strong>
-                <span v-if="channel.live && channel.game" class="stream-game">{{ channel.game }}</span>
+                <span v-if="channel.fromFollowed && channel.game" class="stream-game">{{ channel.game }}</span>
               </button>
-              <span v-if="channel.live" class="stream-viewers">{{ formatViewers(channel.viewers) }}</span>
+              <span v-if="channel.fromFollowed" class="stream-viewers">{{ formatViewers(channel.viewers) }}</span>
               <button class="remove-stream" type="button" :aria-label="`移除 ${channel.name}`" title="移除此直播" @click="removeChannel(channel.id)"><X :size="14" /></button>
             </div>
           </article>
