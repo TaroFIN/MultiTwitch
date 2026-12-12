@@ -40,6 +40,7 @@ const captionHeight = 24
 const tileBorder = 2
 const minTileWidth = 400 + tileBorder
 const minTileHeight = 300 + captionHeight + tileBorder
+const followedRefreshInterval = 10_000
 const profile = ref<Profile | null>(null)
 const configured = ref<boolean | null>(null)
 const followed = ref<Channel[]>([])
@@ -87,10 +88,29 @@ const authErrors = new Map([
   ['network', '本機 API 無法連線到 Twitch，請確認開發伺服器可連外後再登入。'],
 ])
 let streamAreaObserver: ResizeObserver | undefined
+let followedRequest: AbortController | undefined
 
 watch(activeId, () => {
   streamArea.value?.querySelector('.stream-tile.is-active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
 }, { flush: 'post' })
+
+watch(profile, (account, _previous, onCleanup) => {
+  if (!account) return
+  void loadFollowed(true)
+
+  function refreshFollowed() {
+    if (!document.hidden) void loadFollowed()
+  }
+
+  const timer = window.setInterval(refreshFollowed, followedRefreshInterval)
+  document.addEventListener('visibilitychange', refreshFollowed)
+  onCleanup(() => {
+    window.clearInterval(timer)
+    document.removeEventListener('visibilitychange', refreshFollowed)
+    followedRequest?.abort()
+    followedRequest = undefined
+  })
+})
 
 async function loadAccount() {
   loadingAccount.value = true
@@ -100,7 +120,6 @@ async function loadAccount() {
     const account = await response.json() as { configured: boolean; authenticated: boolean; profile: Profile | null }
     configured.value = account.configured
     profile.value = account.authenticated ? account.profile : null
-    if (profile.value) void loadFollowed()
   } catch {
     configured.value = null
   } finally {
@@ -108,12 +127,18 @@ async function loadAccount() {
   }
 }
 
-async function loadFollowed() {
+async function loadFollowed(showLoading = false) {
   const currentProfile = profile.value
-  followedStatus.value = 'loading'
+  if (!currentProfile || loggingOut.value || followedRequest) return
+
+  const request = new AbortController()
+  followedRequest = request
+  const isCurrent = () => profile.value === currentProfile && !request.signal.aborted && !loggingOut.value
+  if (showLoading) followedStatus.value = 'loading'
+
   try {
-    const response = await fetch('/api/followed-live')
-    if (profile.value !== currentProfile) return
+    const response = await fetch('/api/followed-live', { signal: request.signal })
+    if (!isCurrent()) return
     if (response.status === 401) {
       profile.value = null
       followed.value = []
@@ -122,11 +147,30 @@ async function loadFollowed() {
     }
     if (!response.ok) throw new Error('Unable to load followed streams')
     const channels = await response.json() as Channel[]
-    if (profile.value === currentProfile) followed.value = channels
+    if (!isCurrent()) return
+
+    followed.value = channels
+    followedStatus.value = 'ready'
+
+    const liveById = new Map(channels.map((channel) => [channel.id, channel]))
+    for (const stream of streams.value) {
+      const current = liveById.get(stream.id)
+      if (current) {
+        stream.live = true
+        stream.name = current.name
+        stream.game = current.game
+        stream.viewers = current.viewers
+      } else if (stream.live) {
+        stream.live = false
+      }
+    }
   } catch {
-    if (profile.value === currentProfile) followedStatus.value = 'error'
+    if (isCurrent() && showLoading) followedStatus.value = 'error'
   } finally {
-    if (followedStatus.value === 'loading') followedStatus.value = 'ready'
+    if (followedRequest === request) {
+      followedRequest = undefined
+      if (followedStatus.value === 'loading') followedStatus.value = 'ready'
+    }
   }
 }
 
@@ -155,7 +199,6 @@ function addManualChannel() {
     title: '手動加入的頻道',
     viewers: 0,
     thumbnail: '',
-    live: false,
   })
   channelInput.value = ''
 }
@@ -285,10 +328,10 @@ onBeforeUnmount(() => streamAreaObserver?.disconnect())
           <p v-else-if="followedStatus === 'loading'" class="sidebar-state">正在載入追蹤中的直播…</p>
           <div v-else-if="followedStatus === 'error'" class="sidebar-state">
             <p>目前無法載入追蹤中的直播。</p>
-            <button class="text-action" type="button" @click="loadFollowed">重試</button>
+            <button class="text-action" type="button" @click="loadFollowed(true)">重試</button>
           </div>
           <div v-else-if="visibleFollowed.length" class="channel-list">
-            <button v-for="channel in visibleFollowed" :key="channel.id" class="channel-row" :class="{ 'is-added': streams.some((stream) => stream.login === channel.login) }" type="button" @click="addChannel(channel)">
+            <button v-for="channel in visibleFollowed" :key="channel.id" class="channel-row" :class="{ 'is-added': streams.some((stream) => stream.login === channel.login) }" type="button" @click="addChannel({ ...channel, live: true })">
               <span class="avatar-wrap"><img v-if="channel.thumbnail" :src="channel.thumbnail" alt="" /><span v-else class="avatar-fallback">{{ channel.name.slice(0, 1).toUpperCase() }}</span><i class="avatar-live"></i></span>
               <span class="channel-copy"><strong>{{ channel.name }}</strong><small>{{ channel.game || '正在直播' }}</small></span>
               <span class="viewer-count">{{ formatViewers(channel.viewers) }}</span>
@@ -325,11 +368,11 @@ onBeforeUnmount(() => streamAreaObserver?.disconnect())
             />
             <div class="stream-caption">
               <button class="stream-channel" type="button" :aria-label="`顯示 ${channel.name} 的聊天室`" :aria-pressed="activeId === channel.id" @click="selectChat(channel.id)">
-                <span v-if="channel.live !== false" class="stream-live"><i></i>直播</span>
+                <span v-if="channel.live !== undefined" class="stream-live" :class="{ 'is-offline': !channel.live }"><i v-if="channel.live"></i>{{ channel.live ? '直播' : '離線' }}</span>
                 <strong>{{ channel.name }}</strong>
-                <span v-if="channel.live !== false && channel.game" class="stream-game">{{ channel.game }}</span>
+                <span v-if="channel.live && channel.game" class="stream-game">{{ channel.game }}</span>
               </button>
-              <span v-if="channel.live !== false" class="stream-viewers">{{ formatViewers(channel.viewers) }}</span>
+              <span v-if="channel.live" class="stream-viewers">{{ formatViewers(channel.viewers) }}</span>
               <button class="remove-stream" type="button" :aria-label="`移除 ${channel.name}`" title="移除此直播" @click="removeChannel(channel.id)"><X :size="14" /></button>
             </div>
           </article>
