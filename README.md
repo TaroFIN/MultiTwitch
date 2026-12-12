@@ -13,3 +13,5 @@ Restart the dev server after changing `.env`. Use the same hostname for the app 
 The viewer works with the Quick Add field before setup. Twitch embeds require the app's current hostname in their `parent` parameter and may be affected by browser privacy or embed restrictions.
 
 Mixcast requests `user:read:follows`. Express keeps Twitch tokens in the server-side session, validates them and refreshes expired tokens. The development session store is in memory, so restarting the API signs users out. For deployment, configure HTTPS, a strong `SESSION_SECRET`, and a persistent session store.
+
+.env is not included in this repo, need to add manually.
