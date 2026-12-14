@@ -8,6 +8,7 @@
     "api": "node server/index.js",
     "start": "node server/index.js",
     "build": "vue-tsc -b && vite build",
+    "build:windows": "npm run build && \"%WINDIR%\\Microsoft.NET\\Framework\\v4.0.30319\\csc.exe\" /nologo /target:winexe /codepage:65001 /win32icon:windows\\Mixcast.ico /out:Mixcast.exe windows\\Mixcast.cs",
     "preview": "vite preview"
   },
   "dependencies": {

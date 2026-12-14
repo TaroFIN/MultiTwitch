@@ -4,11 +4,15 @@ Mixcast is a Vue 3 + TypeScript multi-stream viewer with an Express API for Twit
 
 ## Windows 本機使用
 
-安裝 Node.js LTS 後，在專案資料夾雙擊 `Mixcast.cmd`。啟動檔會在缺少 `node_modules` 時安裝套件，在缺少 `dist/index.html` 時建置網頁。平常啟動會直接使用已建置的網頁，並自動開啟 [Mixcast](http://localhost:3001)。不需要開啟 VS Code。
+在已建置的專案資料夾雙擊 **`Mixcast.exe`**，就會用預設瀏覽器開啟 [Mixcast](http://localhost:3001)。本機服務會在背景執行，不會開啟命令提示字元或 VS Code。請保留 Node.js 和專案資料夾。若想從桌面啟動，可為 `Mixcast.exe` 建立捷徑。
 
-使用時可最小化命令提示字元視窗。關閉它會停止服務，重開後需要重新登入。重複雙擊啟動檔會再次開啟原有服務的網頁。如果正在執行 `npm run dev`，請先按 Ctrl+C 停止它，以釋放連接埠 3001。
+- 關閉瀏覽器分頁後，服務仍會執行。再次雙擊 `Mixcast.exe` 或 Windows 通知區域的紫色 Mixcast 圖示即可重新開啟網頁。
+- 要完全關閉，請在通知區域的圖示按右鍵，選擇「結束 Mixcast」。下次啟動時需重新登入 Twitch。
+- 如果先前已用 `Mixcast.cmd` 或 `npm run dev` 啟動，請先關閉原本的命令視窗，再改用 `Mixcast.exe`。
 
 網頁與 API 都在本機執行。Twitch 登入、直播、追蹤清單及聊天室仍需要網路。已有 Twitch 設定的使用者可沿用原本的 `.env` 和回呼網址。修改前端原始碼後，請執行一次 `npm.cmd run build` 並重新整理網頁。
+
+從原始碼首次建置時，請在 Windows 安裝 Node.js LTS，依序執行 `npm.cmd ci`、`npm.cmd run build:windows`。這會建置網頁並使用 .NET Framework 的 C# 編譯器產生 `Mixcast.exe`。更新啟動程式前請先結束 Mixcast。
 
 ## Development and Twitch setup
 
