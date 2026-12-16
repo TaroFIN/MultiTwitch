@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, wa
 import {
   ChevronLeft,
   ChevronRight,
+  GripVertical,
   ListVideo,
   LogIn,
   LogOut,
@@ -15,6 +16,7 @@ import {
   X,
 } from '@lucide/vue'
 import TwitchStreamPlayer from './components/TwitchStreamPlayer.vue'
+import { useStreamSwap } from './useStreamSwap'
 
 type Channel = {
   id: string
@@ -36,20 +38,23 @@ type Profile = {
 type Panel = 'channels' | 'chat'
 
 const tileGap = 6
-const captionHeight = 24
 const tileBorder = 2
 const minTileWidth = 400 + tileBorder
-const minTileHeight = 300 + captionHeight + tileBorder
+const minTileHeight = 300 + tileBorder
 const followedRefreshInterval = 5_000
 const profile = ref<Profile | null>(null)
 const configured = ref<boolean | null>(null)
 const followed = ref<Channel[]>([])
-const streams = ref<(Channel & { fromFollowed: boolean })[]>([])
+// Keep iframe nodes in insertion order. Moving them in the DOM can restart playback.
+let nextPosition = 0
+const streams = ref<(Channel & { fromFollowed: boolean; position: number })[]>([])
+const orderedStreams = computed(() => [...streams.value].sort((a, b) => a.position - b.position))
 const activeId = ref<string | null>(null)
 const backgroundPlayback = ref(false)
 const openPanel = ref<Panel | null>(null)
 const quickAddInput = useTemplateRef<HTMLInputElement>('quickAddInput')
 const streamArea = useTemplateRef<HTMLDivElement>('streamArea')
+const { pickedId, draggingId, targetId, handleEvents, cancelSwap } = useStreamSwap(streamArea, swapStreams)
 const availableSpace = ref({ width: 0, height: 0 })
 const channelInput = ref('')
 const filterInput = ref('')
@@ -58,21 +63,20 @@ const followedStatus = ref<'ready' | 'loading' | 'error'>('ready')
 const loggingOut = ref(false)
 const message = ref('')
 const activeChannel = computed(() => streams.value.find((channel) => channel.id === activeId.value) ?? null)
-const activeIndex = computed(() => streams.value.findIndex((channel) => channel.id === activeId.value))
+const activeIndex = computed(() => orderedStreams.value.findIndex((channel) => channel.id === activeId.value))
 const streamGridStyle = computed(() => {
   const { width, height } = availableSpace.value
   const columnsThatFit = Math.floor((width + tileGap) / (minTileWidth + tileGap))
   const columns = Math.max(1, Math.min(3, streams.value.length, columnsThatFit))
   const rows = Math.max(1, Math.ceil(streams.value.length / columns))
   const playerWidth = (width - (columns - 1) * tileGap) / columns - tileBorder
-  const widescreenTileHeight = playerWidth * 9 / 16 + captionHeight + tileBorder
+  const widescreenTileHeight = playerWidth * 9 / 16 + tileBorder
   const availableRowHeight = (height - (rows - 1) * tileGap) / rows
   const rowHeight = Math.max(minTileHeight, Math.min(widescreenTileHeight, availableRowHeight))
 
   return {
     '--stream-columns': columns,
     '--stream-gap': `${tileGap}px`,
-    '--stream-caption-height': `${captionHeight}px`,
     '--stream-row-height': `${rowHeight}px`,
   }
 })
@@ -194,7 +198,7 @@ function addChannel(channel: Channel, fromFollowed = true) {
     activeId.value = existing.id
     return
   }
-  streams.value.push({ ...channel, fromFollowed })
+  streams.value.push({ ...channel, fromFollowed, position: nextPosition++ })
   activeId.value = channel.id
 }
 
@@ -237,18 +241,28 @@ async function focusQuickAdd() {
   input.focus()
 }
 
+function swapStreams(sourceId: string, destinationId: string) {
+  const source = streams.value.find((stream) => stream.id === sourceId)
+  const destination = streams.value.find((stream) => stream.id === destinationId)
+  if (!source || !destination) return
+  const position = source.position
+  source.position = destination.position
+  destination.position = position
+}
+
 function removeChannel(id: string) {
-  const removedIndex = streams.value.findIndex((channel) => channel.id === id)
+  cancelSwap()
+  const removedIndex = orderedStreams.value.findIndex((channel) => channel.id === id)
   streams.value = streams.value.filter((channel) => channel.id !== id)
   if (activeId.value === id) {
-    activeId.value = streams.value[Math.min(removedIndex, streams.value.length - 1)]?.id ?? null
+    activeId.value = orderedStreams.value[Math.min(removedIndex, streams.value.length - 1)]?.id ?? null
   }
 }
 
 function moveActive(direction: number) {
   if (streams.value.length < 2) return
   const nextIndex = (activeIndex.value + direction + streams.value.length) % streams.value.length
-  activeId.value = streams.value[nextIndex]?.id ?? null
+  activeId.value = orderedStreams.value[nextIndex]?.id ?? null
 }
 
 function formatViewers(viewers: number) {
@@ -373,8 +387,16 @@ onBeforeUnmount(() => streamAreaObserver?.disconnect())
           </div>
         </div>
 
-        <div ref="streamArea" class="stage-content" :class="{ 'stream-grid': streams.length }" :style="streamGridStyle">
-          <article v-for="channel in streams" :key="channel.id" class="stream-tile" :class="{ 'is-active': activeId === channel.id }">
+        <div ref="streamArea" class="stage-content" :class="{ 'stream-grid': streams.length, 'is-dragging': draggingId, 'is-picking': pickedId }" :style="streamGridStyle">
+          <article
+            v-for="channel in streams" :key="channel.id" class="stream-tile"
+            :data-stream-id="channel.id" :style="{ order: channel.position }"
+            :class="{
+              'is-active': activeId === channel.id,
+              'is-source': (draggingId ?? pickedId) === channel.id,
+              'is-target': targetId === channel.id,
+            }"
+          >
             <TwitchStreamPlayer
               :channel="channel.login"
               :title="`${channel.name} 的 Twitch 直播`"
@@ -382,13 +404,18 @@ onBeforeUnmount(() => streamAreaObserver?.disconnect())
               @offline="onStreamOffline(channel)"
               @controls-unavailable="message = '無法載入背景播放控制，可使用 Twitch 播放器的音量按鈕。'"
             />
-            <div class="stream-caption">
-              <button class="stream-channel" type="button" :aria-label="`顯示 ${channel.name} 的聊天室`" :aria-pressed="activeId === channel.id" @click="selectChat(channel.id)">
-                <span v-if="channel.fromFollowed" class="stream-live"><i></i>直播</span>
-                <strong>{{ channel.name }}</strong>
-                <span v-if="channel.fromFollowed && channel.game" class="stream-game">{{ channel.game }}</span>
+            <div class="stream-actions">
+              <button
+                v-if="streams.length > 1" class="swap-stream" type="button"
+                :aria-label="`交換 ${channel.name} 的位置`" :aria-pressed="pickedId === channel.id"
+                :title="pickedId === channel.id ? '取消交換' : pickedId ? '與這個直播交換位置' : '拖曳到另一個直播，或依序點選兩個把手交換位置'"
+                v-on="handleEvents"
+              >
+                <GripVertical :size="17" />
               </button>
-              <span v-if="channel.fromFollowed" class="stream-viewers">{{ formatViewers(channel.viewers) }}</span>
+              <button class="stream-chat" type="button" :aria-label="`顯示 ${channel.name} 的聊天室`" :title="`顯示 ${channel.name} 的聊天室`" :aria-pressed="activeId === channel.id" @click="selectChat(channel.id)">
+                <MessageCircle :size="15" />
+              </button>
               <button class="remove-stream" type="button" :aria-label="`移除 ${channel.name}`" title="移除此直播" @click="removeChannel(channel.id)"><X :size="14" /></button>
             </div>
           </article>

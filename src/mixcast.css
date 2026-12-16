@@ -241,13 +241,12 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .avatar-wrap { position: relative; width: 28px; height: 28px; flex: 0 0 28px; }
 .avatar-wrap img, .avatar-fallback { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
 .avatar-fallback { display: grid; place-items: center; color: var(--accent); background: #38244f; font: 600 12px var(--display); }
-.avatar-live, .stream-live i { width: 6px; height: 6px; border-radius: 50%; background: var(--live); }
-.avatar-live { position: absolute; right: -1px; bottom: 0; width: 8px; height: 8px; border: 1px solid var(--panel); }
+.avatar-live { position: absolute; right: -1px; bottom: 0; width: 8px; height: 8px; border: 1px solid var(--panel); border-radius: 50%; background: var(--live); }
 .channel-copy { flex: 1; min-width: 0; display: grid; gap: 3px; }
-.channel-copy strong, .channel-copy small, .chat-channel, .stream-channel strong, .stream-game { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.channel-copy strong, .channel-copy small, .chat-channel { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .channel-copy strong { font-size: 11px; font-weight: 600; }
 .channel-copy small { color: var(--muted); font-size: 10px; }
-.viewer-count, .stream-viewers { color: var(--muted); font: 9px var(--mono); white-space: nowrap; }
+.viewer-count { color: var(--muted); font: 9px var(--mono); white-space: nowrap; }
 
 .stage {
   display: flex;
@@ -270,8 +269,7 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 }
 
 .stream-tile {
-  display: grid;
-  grid-template-rows: minmax(0, 1fr) var(--stream-caption-height);
+  position: relative;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
@@ -282,36 +280,72 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .stream-tile:hover { border-color: var(--line-active); }
 .stream-tile.is-active { border-color: var(--accent-fill); }
 .player-frame {
-  position: relative;
-  min-width: 0;
-  min-height: 0;
+  position: absolute;
+  inset: 0;
   background: radial-gradient(ellipse at 50% 42%, #2a1b3b, #0e0916 72%);
 }
 .twitch-player, .player-frame > iframe { position: absolute; inset: 0; }
 .player-frame iframe { display: block; width: 100%; height: 100%; border: 0; }
 
-.stream-caption { display: flex; align-items: stretch; gap: 6px; min-width: 0; padding: 0 3px 0 6px; }
-.stream-channel, .remove-stream {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
+.stream-actions {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  background: #130d1de6;
+  border: 1px solid #d0a7ff42;
+  border-radius: 8px;
+  box-shadow: 0 2px 8px #0005;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .15s;
+}
+.stream-tile:hover .stream-actions,
+.stream-actions:has(:focus-visible),
+.is-picking .stream-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+.stream-actions button {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
   padding: 0;
   color: var(--ink);
   background: transparent;
   border: 0;
+  border-radius: 5px;
   cursor: pointer;
 }
-.stream-channel { flex: 1; text-align: left; }
-.stream-channel:hover strong { color: var(--accent); }
-.stream-channel strong { font-size: 11px; font-weight: 600; }
-.stream-game { color: var(--muted); font-size: 10px; }
-.stream-live { display: inline-flex; align-items: center; gap: 4px; color: var(--live); font-size: 9px; white-space: nowrap; }
-.stream-live i { display: inline-block; width: 5px; height: 5px; }
-.stream-viewers { align-self: center; }
-.remove-stream { flex: 0 0 20px; justify-content: center; color: var(--muted); border-radius: 4px; }
-.remove-stream:hover { color: var(--live); background: var(--surface); }
-.stream-caption button:focus-visible { outline-offset: -1px; }
+.stream-actions button:hover, .stream-actions button[aria-pressed="true"] { color: var(--accent); background: #483061; }
+.stream-actions .remove-stream:hover { color: var(--live); background: #562841; }
+.stream-actions .swap-stream { cursor: grab; touch-action: none; user-select: none; }
+.stream-grid.is-dragging, .is-dragging .stream-actions button { cursor: grabbing; user-select: none; }
+.is-dragging .player-frame,
+.workspace:has(.is-dragging) .chat-frame-wrap { pointer-events: none; }
+.stream-tile.is-source { outline: 2px dashed var(--accent); outline-offset: -3px; }
+.stream-tile.is-target::after {
+  content: '交換位置';
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: white;
+  font-size: 15px;
+  font-weight: 600;
+  text-shadow: 0 1px 4px #130d1d;
+  border: 2px solid var(--accent);
+  border-radius: inherit;
+  background: #7640b85c;
+  pointer-events: none;
+}
+@media (hover: none), (pointer: coarse) {
+  .stream-actions { opacity: 1; pointer-events: auto; }
+  .stream-actions button { width: 34px; height: 34px; }
+}
 
 .empty-stage {
   display: grid;
