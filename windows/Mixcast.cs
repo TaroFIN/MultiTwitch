@@ -24,7 +24,7 @@ internal static class Mixcast
                 {
                     bool owner;
                     string url = WaitForServer(server, out owner);
-                    OpenPage(url);
+                    //OpenPage(url);
                     if (owner) RunTray(server, url);
                 }
                 finally

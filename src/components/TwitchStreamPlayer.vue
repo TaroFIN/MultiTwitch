@@ -69,7 +69,7 @@ function loadPlayerSdk() {
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, useId, useTemplateRef, watch } from 'vue'
 
-const props = defineProps<{ channel: string; title: string; backgroundPlayback: boolean }>()
+const props = defineProps<{ channel: string; title: string; pageVisible: boolean; backgroundPlayback: boolean }>()
 const emit = defineEmits<{ controlsUnavailable: []; offline: [] }>()
 const playerId = useId()
 const container = useTemplateRef<HTMLDivElement>('container')
@@ -85,8 +85,7 @@ let player: TwitchPlayer | undefined
 let listeners: [event: string, listener: PlayerListener][] = []
 let ready = false
 let playing = false
-let resumeAfterTabSwitch = false
-let triedInBackground = false
+let resumeOnReturn = false
 let previousAudio: { muted: boolean; volume: number } | undefined
 
 function syncAudio() {
@@ -113,33 +112,37 @@ function onReady() {
   syncAudio()
 }
 
-function onVisibilityChange() {
-  if (document.hidden) {
-    resumeAfterTabSwitch = playing
-    triedInBackground = false
-    return
-  }
+function isInBackground() {
+  return document.hidden || !props.pageVisible
+}
 
-  const shouldResume = resumeAfterTabSwitch && !playing
-  resumeAfterTabSwitch = false
+function onVisibilityChange() {
+  if (isInBackground()) return
+  const shouldResume = resumeOnReturn && !playing
+  resumeOnReturn = false
   if (shouldResume) player?.play()
 }
 
+watch(() => props.pageVisible, onVisibilityChange, { flush: 'post' })
+
 function onPause() {
+  const wasPlaying = playing
   playing = false
-  if (document.hidden && resumeAfterTabSwitch && !triedInBackground) {
-    triedInBackground = true
+  // Retry once per background interval, without restarting a manually paused stream.
+  if (wasPlaying && isInBackground() && !resumeOnReturn) {
+    resumeOnReturn = true
     player?.play()
   }
 }
 
 function onPlaybackBlocked() {
   playing = false
+  if (isInBackground()) resumeOnReturn = true
 }
 
 function onStreamEnd() {
   playing = false
-  resumeAfterTabSwitch = false
+  resumeOnReturn = false
   emit('offline')
 }
 
