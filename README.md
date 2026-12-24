@@ -10,9 +10,15 @@ Mixcast is a Vue 3 + TypeScript multi-stream viewer with an Express API for Twit
 - 要完全關閉，請在通知區域的圖示按右鍵，選擇「結束 Mixcast」。下次啟動時需重新登入 Twitch。
 - 如果先前已用 `Mixcast.cmd` 或 `npm run dev` 啟動，請先關閉原本的命令視窗，再改用 `Mixcast.exe`。
 
-網頁與 API 都在本機執行。Twitch 登入、直播、追蹤清單及聊天室仍需要網路。已有 Twitch 設定的使用者可沿用原本的 `.env` 和回呼網址。修改前端原始碼後，請執行一次 `npm.cmd run build` 並重新整理網頁。
+網頁與 API 都在本機執行。Twitch 登入、直播、追蹤清單及聊天室仍需要網路。已有 Twitch 設定的使用者可沿用原本的 `.env` 和回呼網址。
 
-從原始碼首次建置時，請在 Windows 安裝 Node.js LTS，依序執行 `npm.cmd ci`、`npm.cmd run build:windows`。這會建置網頁並使用 .NET Framework 的 C# 編譯器產生 `Mixcast.exe`。更新啟動程式前請先結束 Mixcast。
+首次從 Git 下載專案時，請安裝 Node.js LTS 並在專案資料夾執行 `npm.cmd ci`。若要重新建置網頁和 `Mixcast.exe`，請先結束 Mixcast，再執行 `npm.cmd run build:windows`。此指令會使用 .NET Framework 的 C# 編譯器。
+
+### 在不同電腦間同步前端
+
+`Mixcast.exe` 會讀取 Git 追蹤的 `dist/`。在其他電腦上拉取更新後，重新整理網頁即可載入新版前端。若 `package-lock.json` 也有變動，請先結束 Mixcast，執行 `npm.cmd ci` 後再啟動。
+
+修改前端原始碼後，請先執行 `npm.cmd run build`，再將原始碼與 `dist/` 的變更一併提交並推送。使用命令列時，`git add -A -- dist/` 會同時納入新檔及舊檔的刪除。
 
 ## Development and Twitch setup
 
