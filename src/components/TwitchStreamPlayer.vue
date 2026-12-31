@@ -111,9 +111,11 @@ function syncAudio() {
 
 watch(() => props.backgroundPlayback, syncAudio)
 
-function resumeIfPaused() {
+function resumeIfPaused(pauseReported = false) {
   if (!ready || !player || playbackBlocked || Date.now() < nextResumeAt) return
-  if (!player.isPaused() || player.getEnded()) return
+  // Twitch can send PAUSE before the separate state update used by isPaused().
+  if (!pauseReported && !player.isPaused()) return
+  if (player.getEnded()) return
 
   // A rejected play request can itself cause another PAUSE event.
   nextResumeAt = Date.now() + 1000
@@ -170,7 +172,7 @@ onMounted(async () => {
     listeners = [
       [Player.READY, onReady],
       [Player.PLAY, () => { playbackBlocked = false }],
-      [Player.PAUSE, resumeIfPaused],
+      [Player.PAUSE, () => resumeIfPaused(true)],
       [Player.PLAYBACK_BLOCKED, () => { playbackBlocked = true }],
       [Player.OFFLINE, onStreamEnd],
       [Player.ENDED, onStreamEnd],
