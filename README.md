@@ -14,6 +14,12 @@ Mixcast is a Vue 3 + TypeScript multi-stream viewer with an Express API for Twit
 
 首次從 Git 下載專案時，請安裝 Node.js LTS 並在專案資料夾執行 `npm.cmd ci`。若要重新建置網頁和 `Mixcast.exe`，請先結束 Mixcast，再執行 `npm.cmd run build:windows`。此指令會使用 .NET Framework 的 C# 編譯器。
 
+### 主看與自動續播
+
+- 將游標移到直播上，按右上角的「主看」，該頻道就會在獨立的主看頁填滿播放區。上方的「九格」和「主看」可來回切換，原有的分頁和頻道順序會保留。
+- 在九格頁選另一台「主看」即可替換。按同一台的「取消主看」或主看頻道下線時，會回到九格頁。
+- 前景和背景的直播暫停時都會嘗試自動續播，包括手動暫停。若瀏覽器阻擋播放，可以點一下頁面重試。要停止觀看某個頻道，請按該播放器右上角的「×」。
+
 ### 在不同電腦間同步前端
 
 `Mixcast.exe` 會讀取 Git 追蹤的 `dist/`。在其他電腦上拉取更新後，重新整理網頁即可載入新版前端。若 `package-lock.json` 也有變動，請先結束 Mixcast，執行 `npm.cmd ci` 後再啟動。

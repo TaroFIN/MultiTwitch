@@ -4,10 +4,13 @@ import {
   ChevronLeft,
   ChevronRight,
   GripVertical,
+  LayoutGrid,
   ListVideo,
   LogIn,
   LogOut,
   MessageCircle,
+  Pin,
+  PinOff,
   Plus,
   Radio,
   Search,
@@ -51,7 +54,10 @@ let nextPosition = 0
 const streams = ref<(Channel & { fromFollowed: boolean; position: number })[]>([])
 const orderedStreams = computed(() => [...streams.value].sort((a, b) => a.position - b.position))
 const watchingByLogin = computed(() => new Map(streams.value.map((stream) => [stream.login, stream])))
-const activeId = ref<string | null>(null)
+const gridActiveId = ref<string | null>(null)
+const mainId = ref<string | null>(null)
+const showingMain = ref(false)
+const mainChatId = ref<string | null>(null)
 const backgroundPlayback = ref(false)
 const openPanel = ref<Panel | null>(null)
 const quickAddInput = useTemplateRef<HTMLInputElement>('quickAddInput')
@@ -64,15 +70,23 @@ const loadingAccount = ref(true)
 const followedStatus = ref<'ready' | 'loading' | 'error'>('ready')
 const loggingOut = ref(false)
 const message = ref('')
-const activeChannel = computed(() => streams.value.find((channel) => channel.id === activeId.value) ?? null)
-const activeIndex = computed(() => orderedStreams.value.findIndex((channel) => channel.id === activeId.value))
+
+// Browsing chat on the main page must not change the grid's return page.
+const mainChannel = computed(() => streams.value.find((channel) => channel.id === mainId.value))
+const activeId = computed(() => showingMain.value ? mainId.value : gridActiveId.value)
+const chatId = computed(() => mainChatId.value ?? activeId.value)
+const activeChannel = computed(() => streams.value.find((channel) => channel.id === chatId.value) ?? null)
+const activeIndex = computed(() => orderedStreams.value.findIndex((channel) => channel.id === chatId.value))
+const gridIndex = computed(() => orderedStreams.value.findIndex((channel) => channel.id === gridActiveId.value))
 const pageCount = computed(() => Math.ceil(streams.value.length / streamsPerPage))
-const pageIndex = computed(() => Math.floor(Math.max(0, activeIndex.value) / streamsPerPage))
+const pageIndex = computed(() => Math.floor(Math.max(0, gridIndex.value) / streamsPerPage))
 const pageStreamIds = computed(() => {
+  if (showingMain.value && mainId.value) return new Set([mainId.value])
   const start = pageIndex.value * streamsPerPage
   return new Set(orderedStreams.value.slice(start, start + streamsPerPage).map((stream) => stream.id))
 })
 const streamGridStyle = computed(() => {
+  if (showingMain.value) return
   const { width, height } = availableSpace.value
   const columnsThatFit = Math.floor((width + tileGap) / (minTileWidth + tileGap))
   const columns = Math.max(1, Math.min(3, pageStreamIds.value.size, columnsThatFit))
@@ -104,8 +118,9 @@ let followedRequest: AbortController | undefined
 // The player can report an ended broadcast before the followed streams API catches up.
 const endedBroadcasts = new Map<string, string | undefined>()
 
-watch(pageIndex, cancelSwap)
-watch([activeId, pageIndex], () => {
+watch([pageIndex, showingMain], cancelSwap)
+watch([gridActiveId, pageIndex, showingMain], () => {
+  if (showingMain.value) return
   streamArea.value?.querySelector('.stream-tile.is-active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
 }, { flush: 'post' })
 
@@ -211,7 +226,7 @@ function toggleFollowedChannel(channel: Channel) {
 
 function addChannel(channel: Channel, fromFollowed = true) {
   streams.value.push({ ...channel, fromFollowed, position: nextPosition++ })
-  activeId.value = channel.id
+  showGrid(channel.id)
 }
 
 function addManualChannel() {
@@ -224,7 +239,7 @@ function addManualChannel() {
   channelInput.value = ''
   const existing = watchingByLogin.value.get(login)
   if (existing) {
-    activeId.value = existing.id
+    showGrid(existing.id)
     return
   }
   const listed = followed.value.find((channel) => channel.login === login)
@@ -243,8 +258,37 @@ function togglePanel(panel: Panel) {
   openPanel.value = openPanel.value === panel ? null : panel
 }
 
+function showGrid(id = gridActiveId.value) {
+  gridActiveId.value = id
+  showingMain.value = false
+  mainChatId.value = null
+}
+
+function showMain() {
+  if (!mainId.value) return
+  mainChatId.value = null
+  showingMain.value = true
+}
+
+function toggleMain(id: string) {
+  if (mainId.value === id) {
+    mainId.value = null
+    showGrid()
+    return
+  }
+
+  gridActiveId.value = id
+  mainId.value = id
+  showMain()
+}
+
+function setActiveChat(id: string) {
+  if (showingMain.value) mainChatId.value = id
+  else gridActiveId.value = id
+}
+
 function selectChat(id: string) {
-  activeId.value = id
+  setActiveChat(id)
   openPanel.value = 'chat'
 }
 
@@ -269,27 +313,33 @@ function swapStreams(sourceId: string, destinationId: string) {
 
 function removeChannels(...ids: string[]) {
   cancelSwap()
-  const previousIndex = activeIndex.value
+  const previousIndex = gridIndex.value
   const previousPage = pageIndex.value
   const removed = new Set(ids)
   streams.value = streams.value.filter((channel) => !removed.has(channel.id))
+  if (mainChatId.value && removed.has(mainChatId.value)) mainChatId.value = null
+  if (mainId.value && removed.has(mainId.value)) {
+    mainId.value = null
+    showGrid()
+  }
 
   // Resolve the page once per refresh, keeping the active chat if it's still on that page.
   const targetPage = Math.min(previousPage, pageCount.value - 1)
-  if (activeIndex.value === -1 || pageIndex.value !== targetPage) {
-    activeId.value = orderedStreams.value[Math.min(previousIndex, streams.value.length - 1)]?.id ?? null
+  if (gridIndex.value === -1 || pageIndex.value !== targetPage) {
+    gridActiveId.value = orderedStreams.value[Math.min(previousIndex, streams.value.length - 1)]?.id ?? null
   }
 }
 
 function goToPage(index: number) {
   const first = orderedStreams.value[index * streamsPerPage]
-  if (first) activeId.value = first.id
+  if (first) showGrid(first.id)
 }
 
 function moveActive(direction: number) {
   if (streams.value.length < 2) return
   const nextIndex = (activeIndex.value + direction + streams.value.length) % streams.value.length
-  activeId.value = orderedStreams.value[nextIndex]?.id ?? null
+  const next = orderedStreams.value[nextIndex]
+  if (next) setActiveChat(next.id)
 }
 
 function formatViewers(viewers: number) {
@@ -411,10 +461,20 @@ onBeforeUnmount(() => streamAreaObserver?.disconnect())
       <main class="stage">
         <div class="stage-heading">
           <h1>觀看中 <span class="count">{{ streams.length }}</span></h1>
-          <nav v-if="pageCount > 1" class="stream-pager" aria-label="觀看區分頁">
-            <button class="icon-button" type="button" title="上一頁" aria-label="上一頁" :disabled="pageIndex === 0" @click="goToPage(pageIndex - 1)"><ChevronLeft :size="16" /></button>
-            <span aria-live="polite" aria-atomic="true">第 {{ pageIndex + 1 }} / {{ pageCount }} 頁</span>
-            <button class="icon-button" type="button" title="下一頁" aria-label="下一頁" :disabled="pageIndex === pageCount - 1" @click="goToPage(pageIndex + 1)"><ChevronRight :size="16" /></button>
+          <nav v-if="mainChannel || pageCount > 1" class="stream-pager" aria-label="觀看區分頁">
+            <div v-if="mainChannel" class="view-switch">
+              <button type="button" :aria-pressed="!showingMain" @click="showGrid()">
+                <LayoutGrid :size="14" /> 九格
+              </button>
+              <button type="button" :aria-pressed="showingMain" :aria-label="`主看 ${mainChannel.name}`" :title="`主看 ${mainChannel.name}`" @click="showMain">
+                <Pin :size="14" /> 主看 <span class="main-name">{{ mainChannel.name }}</span>
+              </button>
+            </div>
+            <template v-if="!showingMain && pageCount > 1">
+              <button class="icon-button" type="button" title="上一頁" aria-label="上一頁" :disabled="pageIndex === 0" @click="goToPage(pageIndex - 1)"><ChevronLeft :size="16" /></button>
+              <span aria-live="polite" aria-atomic="true">第 {{ pageIndex + 1 }} / {{ pageCount }} 頁</span>
+              <button class="icon-button" type="button" title="下一頁" aria-label="下一頁" :disabled="pageIndex === pageCount - 1" @click="goToPage(pageIndex + 1)"><ChevronRight :size="16" /></button>
+            </template>
           </nav>
           <div class="stage-tools">
             <button v-if="streams.length" class="background-playback" type="button" aria-label="背景播放（有聲）" title="背景播放（有聲）" :aria-pressed="backgroundPlayback" @click="backgroundPlayback = !backgroundPlayback">
@@ -424,7 +484,7 @@ onBeforeUnmount(() => streamAreaObserver?.disconnect())
           </div>
         </div>
 
-        <div ref="streamArea" class="stage-content" :class="{ 'stream-grid': streams.length, 'is-dragging': draggingId, 'is-picking': pickedId }" :style="streamGridStyle">
+        <div ref="streamArea" class="stage-content" :class="{ 'stream-grid': streams.length, 'is-main': showingMain, 'is-dragging': draggingId, 'is-picking': pickedId }" :style="streamGridStyle">
           <article
             v-for="channel in streams" :key="channel.id" class="stream-tile"
             :inert="!pageStreamIds.has(channel.id)"
@@ -441,7 +501,7 @@ onBeforeUnmount(() => streamAreaObserver?.disconnect())
               :title="`${channel.name} 的 Twitch 直播`"
               :background-playback="backgroundPlayback"
               @offline="onStreamOffline(channel)"
-              @controls-unavailable="message = '無法載入背景播放控制，可使用 Twitch 播放器的音量按鈕。'"
+              @controls-unavailable="message = '無法載入 Twitch 播放控制，自動續播與背景音量調整暫時無法使用。'"
             />
             <div class="stream-actions">
               <button
@@ -452,7 +512,17 @@ onBeforeUnmount(() => streamAreaObserver?.disconnect())
               >
                 <GripVertical :size="17" />
               </button>
-              <button class="stream-chat" type="button" :aria-label="`顯示 ${channel.name} 的聊天室`" :title="`顯示 ${channel.name} 的聊天室`" :aria-pressed="activeId === channel.id" @click="selectChat(channel.id)">
+              <button
+                class="main-stream" type="button" :aria-pressed="mainId === channel.id"
+                :aria-label="`${mainId === channel.id ? '取消主看' : '主看'} ${channel.name}`"
+                :title="mainId === channel.id ? '取消主看並回到九格' : `將 ${channel.name} 設為主看`"
+                @click="toggleMain(channel.id)"
+              >
+                <PinOff v-if="mainId === channel.id" :size="14" />
+                <Pin v-else :size="14" />
+                {{ mainId === channel.id ? '取消主看' : '主看' }}
+              </button>
+              <button class="stream-chat" type="button" :aria-label="`顯示 ${channel.name} 的聊天室`" :title="`顯示 ${channel.name} 的聊天室`" :aria-pressed="chatId === channel.id" @click="selectChat(channel.id)">
                 <MessageCircle :size="15" />
               </button>
               <button class="remove-stream" type="button" :aria-label="`移除 ${channel.name}`" title="移除此直播" @click="removeChannels(channel.id)"><X :size="14" /></button>

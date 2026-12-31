@@ -6,6 +6,8 @@ type TwitchPlayer = {
   removeEventListener?(event: string, listener: PlayerListener): void
   destroy?(): void
   play(): void
+  isPaused(): boolean
+  getEnded(): boolean
   getMuted(): boolean
   setMuted(muted: boolean): void
   getVolume(): number
@@ -81,11 +83,13 @@ const fallbackUrl = computed(() => {
 })
 
 const quietVolume = 0.08
+const resumeCheckInterval = 3000
 let player: TwitchPlayer | undefined
 let listeners: [event: string, listener: PlayerListener][] = []
 let ready = false
-let playing = false
-let resumeOnReturn = false
+let playbackBlocked = false
+let resumeTimer: number | undefined
+let nextResumeAt = 0
 let previousAudio: { muted: boolean; volume: number } | undefined
 
 function syncAudio() {
@@ -107,42 +111,43 @@ function syncAudio() {
 
 watch(() => props.backgroundPlayback, syncAudio)
 
-function onReady() {
-  ready = true
-  syncAudio()
+function resumeIfPaused() {
+  if (!ready || !player || playbackBlocked || Date.now() < nextResumeAt) return
+  if (!player.isPaused() || player.getEnded()) return
+
+  // A rejected play request can itself cause another PAUSE event.
+  nextResumeAt = Date.now() + 1000
+  player.play()
 }
 
-function isInBackground() {
-  return document.hidden || !props.pageVisible
+function onReady() {
+  if (ready) return
+  ready = true
+  syncAudio()
+  // Catch players that start paused or miss a PAUSE event while hidden.
+  resumeTimer = window.setInterval(resumeIfPaused, resumeCheckInterval)
+  resumeIfPaused()
+}
+
+function retryPlayback() {
+  playbackBlocked = false
+  nextResumeAt = 0
+  resumeIfPaused()
 }
 
 function onVisibilityChange() {
-  if (isInBackground()) return
-  const shouldResume = resumeOnReturn && !playing
-  resumeOnReturn = false
-  if (shouldResume) player?.play()
+  if (!document.hidden && props.pageVisible) retryPlayback()
+}
+
+function onUserInteraction() {
+  if (playbackBlocked) retryPlayback()
 }
 
 watch(() => props.pageVisible, onVisibilityChange, { flush: 'post' })
 
-function onPause() {
-  const wasPlaying = playing
-  playing = false
-  // Retry once per background interval, without restarting a manually paused stream.
-  if (wasPlaying && isInBackground() && !resumeOnReturn) {
-    resumeOnReturn = true
-    player?.play()
-  }
-}
-
-function onPlaybackBlocked() {
-  playing = false
-  if (isInBackground()) resumeOnReturn = true
-}
-
 function onStreamEnd() {
-  playing = false
-  resumeOnReturn = false
+  ready = false
+  window.clearInterval(resumeTimer)
   emit('offline')
 }
 
@@ -164,14 +169,15 @@ onMounted(async () => {
 
     listeners = [
       [Player.READY, onReady],
-      [Player.PLAY, () => { playing = true }],
-      [Player.PAUSE, onPause],
-      [Player.PLAYBACK_BLOCKED, onPlaybackBlocked],
+      [Player.PLAY, () => { playbackBlocked = false }],
+      [Player.PAUSE, resumeIfPaused],
+      [Player.PLAYBACK_BLOCKED, () => { playbackBlocked = true }],
       [Player.OFFLINE, onStreamEnd],
       [Player.ENDED, onStreamEnd],
     ]
     for (const [event, listener] of listeners) player.addEventListener(event, listener)
     document.addEventListener('visibilitychange', onVisibilityChange)
+    document.addEventListener('click', onUserInteraction)
   } catch {
     if (!container.value) return
     useFallback.value = true
@@ -180,7 +186,10 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  ready = false
+  window.clearInterval(resumeTimer)
   document.removeEventListener('visibilitychange', onVisibilityChange)
+  document.removeEventListener('click', onUserInteraction)
   for (const [event, listener] of listeners) player?.removeEventListener?.(event, listener)
   player?.destroy?.()
 })
